@@ -1,0 +1,36 @@
+name: Windows build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+      - name: Build Rust backend
+        run: cargo build --release --manifest-path backend/Cargo.toml
+      - name: Build C++ application
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Copy-Item build/Release/Archive.exe dist/
+          Copy-Item backend/target/release/archive-engine.exe dist/
+          windeployqt --release dist/Archive.exe
+          Copy-Item 'C:\Program Files\7-Zip\7z.exe' dist/
+          Copy-Item 'C:\Program Files\7-Zip\7z.dll' dist/
+          Copy-Item 'C:\Program Files\7-Zip\License.txt' dist/7zip-License.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Archive-Windows-x64
+          path: dist/
