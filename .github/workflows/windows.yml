@@ -14,12 +14,20 @@ jobs:
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
+          cache: true
       - name: Build Rust backend
         run: cargo build --release --manifest-path backend/Cargo.toml
       - name: Build C++ application
         run: |
           cmake -S . -B build -A x64
           cmake --build build --config Release
+      - uses: actions/checkout@v4
+        with:
+          repository: qt/qtbase
+          ref: v6.8.3
+          sparse-checkout: LICENSES
+          path: qtbase
+          persist-credentials: false
       - name: Package
         shell: pwsh
         run: |
@@ -31,7 +39,11 @@ jobs:
           Copy-Item 'C:\Program Files\7-Zip\7z.dll' dist/
           Copy-Item 'C:\Program Files\7-Zip\License.txt' dist/7zip-License.txt
           Copy-Item README.md dist/
-          Copy-Item "$env:QT_ROOT_DIR\LICENSES" dist/Qt-Licenses -Recurse
+          Copy-Item qtbase/LICENSES dist/Qt-Licenses -Recurse
+          $vs = & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-Item "$vs\VC\Redist\MSVC\14.*\x64\Microsoft.VC143.CRT" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$crt) { throw 'Missing runtime' }
+          Copy-Item "$($crt.FullName)\*.dll" dist/
       - name: Test GUI listing and six archive round trips
         shell: pwsh
         run: |
