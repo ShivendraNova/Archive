@@ -4,10 +4,10 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
@@ -30,7 +30,56 @@ jobs:
           Copy-Item 'C:\Program Files\7-Zip\7z.exe' dist/
           Copy-Item 'C:\Program Files\7-Zip\7z.dll' dist/
           Copy-Item 'C:\Program Files\7-Zip\License.txt' dist/7zip-License.txt
+          Copy-Item README.md dist/
+          Copy-Item "$env:QT_ROOT_DIR\LICENSES" dist/Qt-Licenses -Recurse
+      - name: Test GUI listing and six archive round trips
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Content 'sample file.txt' 'Archive smoke test'
+          $original = (Get-FileHash 'sample file.txt').Hash
+          foreach ($ext in 'zip','7z','tar','gz','bz2','xz') {
+            $file = "sample file.txt.$ext"
+            & .\dist\archive-engine.exe a -- $file 'sample file.txt'
+            if ($LASTEXITCODE) { throw "Creation failed $ext" }
+            & .\dist\archive-engine.exe t -- $file
+            if ($LASTEXITCODE) { throw "Test failed $ext" }
+            & .\dist\archive-engine.exe x -aos "-oout-$ext" -- $file
+            if ($LASTEXITCODE) { throw "Extraction failed $ext" }
+            $items = @(Get-ChildItem "out-$ext" -File -Recurse)
+            if ($items.Count -ne 1 -or (Get-FileHash $items[0].FullName).Hash -ne $original) { throw "Mismatch $ext" }
+          }
+          $gui = Start-Process .\dist\Archive.exe -ArgumentList '--smoke "sample file.txt.zip"' -PassThru
+          if (!$gui.WaitForExit(30000) -or $gui.ExitCode -ne 0) { throw 'GUI listing failed' }
+      - name: Create installer and portable ZIP
+        shell: pwsh
+        run: |
+          @'
+          [Setup]
+          AppName=Archive
+          AppVersion=0.2.0
+          DefaultDirName={localappdata}\Programs\ShivendraNova\Archive
+          PrivilegesRequired=lowest
+          OutputDir=.
+          OutputBaseFilename=Archive-Setup
+          WizardStyle=modern
+          Compression=lzma2
+          [Files]
+          Source: "dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+          [Icons]
+          Name: "{userprograms}\Archive"; Filename: "{app}\Archive.exe"
+          '@ | Set-Content archive.iss
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' archive.iss
+          if ($LASTEXITCODE) { throw 'Installer failed' }
+          Compress-Archive dist/* Archive-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Archive-Windows-x64
-          path: dist/
+          path: |
+            Archive-Setup.exe
+            Archive-Windows-x64.zip
+      - name: Publish tested binaries
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v0.2.0-build.$env:GITHUB_RUN_NUMBER" Archive-Setup.exe Archive-Windows-x64.zip --target "$env:GITHUB_SHA" --title "Archive 0.2 for Windows x64" --notes "Unsigned per-user installer and portable ZIP. See README for supported formats and limitations."
