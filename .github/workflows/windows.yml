@@ -16,7 +16,9 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
       - name: Build Rust backend
-        run: cargo build --release --manifest-path backend/Cargo.toml
+        run: |
+          cargo test --locked --manifest-path backend/Cargo.toml
+          cargo build --release --locked --manifest-path backend/Cargo.toml
       - name: Build C++ application
         run: |
           cmake -S . -B build -A x64
@@ -28,6 +30,27 @@ jobs:
           sparse-checkout: LICENSES
           path: qtbase
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: qt/qtsvg
+          ref: v6.8.3
+          sparse-checkout: LICENSES
+          path: qtsvg
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: qt/qtimageformats
+          ref: v6.8.3
+          sparse-checkout: LICENSES
+          path: qtimageformats
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: qt/qtwebengine
+          ref: v6.8.3
+          sparse-checkout: LICENSES
+          path: qtwebengine
+          persist-credentials: false
       - name: Package
         shell: pwsh
         run: |
@@ -38,8 +61,11 @@ jobs:
           Copy-Item 'C:\Program Files\7-Zip\7z.exe' dist/
           Copy-Item 'C:\Program Files\7-Zip\7z.dll' dist/
           Copy-Item 'C:\Program Files\7-Zip\License.txt' dist/7zip-License.txt
-          Copy-Item README.md dist/
-          Copy-Item qtbase/LICENSES dist/Qt-Licenses -Recurse
+          Copy-Item README.md,Explorer.ps1 dist/
+          New-Item -ItemType Directory -Force dist/Qt-Licenses
+          foreach ($module in 'qtbase','qtsvg','qtimageformats','qtwebengine') {
+            Copy-Item "$module/LICENSES" "dist/Qt-Licenses/$module" -Recurse
+          }
           $vs = & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $crt = Get-Item "$vs\VC\Redist\MSVC\14.*\x64\Microsoft.VC143.CRT" | Sort-Object FullName -Descending | Select-Object -First 1
           if (!$crt) { throw 'Missing runtime' }
@@ -63,6 +89,10 @@ jobs:
           }
           $gui = Start-Process .\dist\Archive.exe -ArgumentList '--smoke "sample file.txt.zip"' -PassThru
           if (!$gui.WaitForExit(30000) -or $gui.ExitCode -ne 0) { throw 'GUI listing failed' }
+          python tests/extraction.py dist
+          if ($LASTEXITCODE) { throw "Extraction tests failed" }
+          python tests/firmware_samples.py dist
+          if ($LASTEXITCODE) { throw "Generated sample tests failed" }
       - name: Create installer and portable ZIP
         shell: pwsh
         run: |

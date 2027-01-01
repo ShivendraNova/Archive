@@ -1,0 +1,22 @@
+name: Linux archive checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y qt6-base-dev 7zip
+      - run: cargo test --locked --manifest-path backend/Cargo.toml
+      - run: cargo build --release --locked --manifest-path backend/Cargo.toml
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2
+      - name: Verify listing and extraction
+        run: |
+          cp backend/target/release/archive-engine build/
+          echo sample > "sample file.txt"
+          build/archive-engine a -- sample.zip "sample file.txt"
+          QT_QPA_PLATFORM=offscreen build/Archive --smoke "$PWD/sample.zip"
+          build/archive-engine x -ooutput -- sample.zip
+          cmp "sample file.txt" "output/sample file.txt"
