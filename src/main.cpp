@@ -29,6 +29,9 @@ class Studio : public QWidget {
     QProgressBar *progress = new QProgressBar;
     QLabel *progressText = new QLabel("0%");
     QPushButton *stop = new QPushButton("Cancel");
+    QDialog *extractDialog = nullptr;
+    QProgressBar *extractProgress = nullptr;
+    QLabel *extractStatus = nullptr;
     QAction *unlock = nullptr;
     QString folder;
     QLabel *summary=new QLabel;
@@ -59,7 +62,30 @@ class Studio : public QWidget {
         else progress->setRange(0,0);
         status->setText(message);
         controls(true);
+        if(operation=="x" && !extractDialog){
+            extractDialog=new QDialog(this);
+            extractDialog->setWindowTitle("Extracting archive");
+            extractDialog->setMinimumWidth(440);
+            auto layout=new QVBoxLayout(extractDialog);
+            auto source=new QLabel(QFileInfo(current).fileName(),extractDialog);
+            source->setWordWrap(true);
+            extractStatus=new QLabel("Extracting to " + QDir::toNativeSeparators(destination),extractDialog);
+            extractStatus->setWordWrap(true);
+            extractProgress=new QProgressBar(extractDialog);
+            extractProgress->setRange(0,100);
+            layout->addWidget(source);
+            layout->addWidget(extractStatus);
+            layout->addWidget(extractProgress);
+            auto cancel=new QPushButton("Cancel",extractDialog);
+            layout->addWidget(cancel,0,Qt::AlignRight);
+            connect(cancel,&QPushButton::clicked,this,[this]{stop->click();extractStatus->setText("Stopping extraction...");});
+            connect(extractDialog,&QDialog::rejected,this,[this]{if(busy() && operation=="x")stop->click();});
+            extractDialog->show();
+        }
 #ifdef Q_OS_WIN
+        job.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *arguments){
+            arguments->flags |= CREATE_NO_WINDOW;
+        });
         job.start(QCoreApplication::applicationDirPath()+"/archive-engine.exe",args);
 #else
         job.start(QCoreApplication::applicationDirPath()+"/archive-engine",args);
@@ -238,6 +264,13 @@ class Studio : public QWidget {
         status->setText((partial?"Partial firmware extraction to ":"Extracted to ")+parent);
     }
     void finish(int code) {
+        if(operation=="x" && extractDialog){
+            extractDialog->close();
+            extractDialog->deleteLater();
+            extractDialog=nullptr;
+            extractProgress=nullptr;
+            extractStatus=nullptr;
+        }
         outputBuffer+=job.readAllStandardOutput();
         errorBuffer+=job.readAllStandardError();
         QString data=QString::fromUtf8(outputBuffer);
@@ -662,7 +695,7 @@ public:
             auto matches=percent.globalMatch(QString::fromUtf8(progressTail));
             while(matches.hasNext()){
                 int value=matches.next().captured(1).toInt();
-                if(value<=100){progress->setValue(value);progressText->setText(QString::number(value)+"%");}
+                if(value<=100){progress->setValue(value);progressText->setText(QString::number(value)+"%");if(extractProgress)extractProgress->setValue(value);}
             }
         });
         connect(&job,&QProcess::readyReadStandardError,this,[this]{
@@ -679,7 +712,11 @@ public:
         });
         connect(&job,&QProcess::finished,this,[this](int code,QProcess::ExitStatus s){finish(s==QProcess::NormalExit?code:2);});
         connect(&job,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){
-            if(e==QProcess::FailedToStart){member.clear();here.clear();pending.clear();controls(false);status->setText("Missing archive engine. Extract the complete package.");}
+            if(e==QProcess::FailedToStart){
+                if(extractDialog){extractDialog->deleteLater();extractDialog=nullptr;extractProgress=nullptr;extractStatus=nullptr;}
+                member.clear();here.clear();pending.clear();controls(false);
+                status->setText("Missing archive engine. Extract the complete package.");
+            }
         });
         controls(false);
     }
