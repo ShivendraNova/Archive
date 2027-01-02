@@ -1,0 +1,58 @@
+name: Package Archive 0.3.0
+on:
+  push:
+    paths: ['.github/workflows/package-030.yml']
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Verify portable release and build installer
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://github.com/ShivendraNova/Archive/releases/download/v0.3.0-test.1/Archive-Windows-x64-3859571-TEST.zip' -OutFile payload.zip
+          if ((Get-FileHash payload.zip).Hash -ne 'F4455A0E8A0B5513C01C9DE760DFFD7BF099C7E3421B6FF0B506A088D25F10B2') { throw 'Unexpected payload' }
+          Expand-Archive payload.zip dist
+          @'
+          [Setup]
+          AppName=Archive
+          AppVersion=0.3.0
+          AppPublisher=ShivendraNova
+          DefaultDirName={localappdata}\Programs\ShivendraNova\Archive
+          PrivilegesRequired=lowest
+          ArchitecturesAllowed=x64compatible
+          OutputDir=.
+          OutputBaseFilename=Archive-Setup
+          WizardStyle=modern
+          Compression=lzma2
+          [Files]
+          Source: "dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+          [Icons]
+          Name: "{userprograms}\Archive"; Filename: "{app}\Archive.exe"
+          '@ | Set-Content archive.iss
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' archive.iss
+          if ($LASTEXITCODE) { throw 'Installer failed' }
+          function Invoke-Checked($exe,$options) {
+            $p = Start-Process $exe -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
+            if ($p.ExitCode) { throw "$exe failed with $($p.ExitCode)" }
+          }
+          $dest = "$env:RUNNER_TEMP\ArchiveTest"
+          Invoke-Checked .\Archive-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$dest"""
+          Get-ChildItem dist -File -Recurse | ForEach-Object {
+            $target = Join-Path $dest ([IO.Path]::GetRelativePath("$pwd\dist",$_.FullName))
+            if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash $target).Hash) { throw "Mismatch $target" }
+          }
+          'Archive' | Set-Content 'sample file.txt'
+          Compress-Archive 'sample file.txt' sample.zip
+          foreach ($dir in @("$pwd\dist",$dest)) {
+            Invoke-Checked "$dir\Archive.exe" "--smoke ""$pwd\sample.zip"""
+          }
+          Invoke-Checked "$dest\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if (Test-Path "$dest\Archive.exe") { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: Archive-Setup.exe
+          retention-days: 1
